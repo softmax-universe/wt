@@ -3,10 +3,11 @@ from typing import Optional
 import typer
 
 from softmaxwt.app import app
+from softmaxwt.command import resolve_open_worktree
 from softmaxwt.config import resolve_profile
 from softmaxwt.opener.common import OpenerName
 from softmaxwt.opener.registry import get_opener
-from softmaxwt.worktree import complete_worktree_name, current_worktree_name, git_root
+from softmaxwt.worktree import complete_worktree_name
 
 
 @app.command()
@@ -21,18 +22,7 @@ def open(
     opt: list[str] = typer.Option([], "--opt", "-o", help="Override an opener field, e.g. -o focus=true. Repeatable."),
 ):
     """Open an existing worktree with the resolved opener profile."""
-    if name is None:
-        name = current_worktree_name()
-        if name is None:
-            typer.echo("Not inside a worktree — please specify a name.")
-            raise typer.Exit(1)
-
-    root = git_root()
-    worktree_path = root / ".worktrees" / name
-    if not worktree_path.exists():
-        typer.echo(f"Worktree not found: {worktree_path}")
-        raise typer.Exit(1)
-
+    root, worktree_path, name = resolve_open_worktree(name)
     resolved_profile = resolve_profile(profile=profile, opener=opener, opts=opt)
     resolved_opener = get_opener(resolved_profile.opener.type)
     # Surface init runs on every open (it's part of the surface command); the
