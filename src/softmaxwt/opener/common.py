@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -8,7 +9,7 @@ from softmaxwt.isolation.registry import get_isolation_backend
 from softmaxwt.shells import combine_scripts
 
 if TYPE_CHECKING:
-    from softmaxwt.config import CmuxSurface, OpenerConfig, ZellijSurface
+    from softmaxwt.config import OpenerConfig, SurfaceConfig
 
 
 class OpenerName(str, Enum):
@@ -56,7 +57,7 @@ def build_surface_commands(
     root: Path,
     worktree_path: Path,
     name: str,
-    surfaces: list[CmuxSurface] | list[ZellijSurface],
+    surfaces: Sequence[SurfaceConfig],
     surface_init: str | None = None,
 ) -> list[list[str]]:
     """Argv per surface, with profile init before its own init inside isolation.

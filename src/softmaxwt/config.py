@@ -71,25 +71,19 @@ class _ConfigModel(BaseModel):
         return self
 
 
-class InplaceOpenerConfig(_ConfigModel):
+class SurfaceConfig(_ConfigModel):
+    """The shell, isolation mode and initialization script for one terminal."""
+
+    shell: ShellType = ShellType.shell
+    mode: IsolationMode = IsolationMode.raw
+    # Runs after the profile-wide hooks.surface_init, inside this surface.
+    init: Optional[str] = None
+
+
+class InplaceOpenerConfig(SurfaceConfig):
     """Replace the current process with a single shell/agent in the worktree."""
 
     type: Literal[OpenerName.inplace] = OpenerName.inplace
-    shell: ShellType = ShellType.shell
-    mode: IsolationMode = IsolationMode.raw
-    # Shell snippet run before the command starts, after the profile-wide
-    # `hooks.surface_init` (inplace is a single surface). See `Hooks.surface_init`.
-    init: Optional[str] = None
-
-
-class CmuxSurface(_ConfigModel):
-    """One terminal inside a cmux workspace."""
-
-    shell: ShellType = ShellType.shell
-    mode: IsolationMode = IsolationMode.raw
-    # Shell snippet run inside this surface before its command starts, after the
-    # profile-wide `hooks.surface_init`. See `Hooks.surface_init` for the contract.
-    init: Optional[str] = None
 
 
 class CmuxOpenerConfig(_ConfigModel):
@@ -99,20 +93,15 @@ class CmuxOpenerConfig(_ConfigModel):
     focus: bool = False
     # "tabs" stacks surfaces in one pane; "horizontal"/"vertical" split into panes.
     layout: Literal["tabs", "horizontal", "vertical"] = "tabs"
-    surfaces: list[CmuxSurface] = Field(
+    surfaces: list[SurfaceConfig] = Field(
         # The dream out of the box: a claude tab and a plain shell tab.
-        default_factory=lambda: [CmuxSurface(shell=ShellType.claude), CmuxSurface(shell=ShellType.shell)]
+        default_factory=lambda: [SurfaceConfig(shell=ShellType.claude), SurfaceConfig(shell=ShellType.shell)]
     )
 
 
-class ZellijSurface(_ConfigModel):
+class ZellijSurface(SurfaceConfig):
     """One pane inside the worktree's zellij tab."""
 
-    shell: ShellType = ShellType.shell
-    mode: IsolationMode = IsolationMode.raw
-    # Shell snippet run inside this pane before its command starts, after the
-    # profile-wide `hooks.surface_init`. See `Hooks.surface_init` for the contract.
-    init: Optional[str] = None
     # Extra args passed verbatim to `zellij action new-pane` for this pane, e.g.
     # "-d right" / "-d down" to control the split, or "-f" to float. Ignored for
     # the first surface — it becomes the tab's initial command (via new-tab), not
@@ -147,15 +136,6 @@ OpenerConfig = Annotated[
     Union[InplaceOpenerConfig, CmuxOpenerConfig, ZellijOpenerConfig, NoopOpenerConfig], Field(discriminator="type")
 ]
 _OPENER_ADAPTER: TypeAdapter[OpenerConfig] = TypeAdapter(OpenerConfig)
-
-_OPENER_DEFAULTS: dict[
-    OpenerName, type[InplaceOpenerConfig] | type[CmuxOpenerConfig] | type[ZellijOpenerConfig] | type[NoopOpenerConfig]
-] = {
-    OpenerName.inplace: InplaceOpenerConfig,
-    OpenerName.cmux: CmuxOpenerConfig,
-    OpenerName.zellij: ZellijOpenerConfig,
-    OpenerName.noop: NoopOpenerConfig,
-}
 
 
 class Hooks(_ConfigModel):
@@ -281,7 +261,7 @@ def resolve_profile(
 
     config = Config.load()
     if opener is not None:
-        base = Profile(opener=_OPENER_DEFAULTS[opener]())
+        base = Profile(opener=_OPENER_ADAPTER.validate_python({"type": opener}))
     else:
         name = profile if profile is not None else config.default_profile
         if name is None:
@@ -292,10 +272,13 @@ def resolve_profile(
             known = ", ".join(sorted(config.profiles)) or "(none)"
             raise ValueError(f"Unknown profile {name!r}. Known profiles: {known}")
 
+    if not opts:
+        return base
+
     # Values stay as strings and lean on pydantic coercion. Overrides reach only
     # the opener's top-level scalar fields, not nested surfaces.
     data = base.opener.model_dump(mode="json")
-    for opt in opts or []:
+    for opt in opts:
         if "=" not in opt:
             raise ConfigError(f"Invalid override {opt!r}: expected key=value")
         key, value = opt.split("=", 1)
